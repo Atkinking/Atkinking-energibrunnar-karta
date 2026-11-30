@@ -18,7 +18,7 @@
       rel="stylesheet"
       href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"
     />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=13" />
   </head>
   <body>
     <h1 class="visually-hidden">Energiborrhål på karta</h1>
@@ -58,10 +58,12 @@
           <p class="subtitle">
             Data från SGU:s Brunnsarkiv (öppna data, CC0). Projektnamnet «SBC» avser
             här registerkällan för energibrunnar, inte SBC/Sveriges BostadsrättsCentrum.
-            Nybyggda bostäder filtreras via externt register (öppen Stockholm-cache, demoläge eller Combify),
-            inte via fritext i Brunnsarkivet. Spatial buffer cirka 50 m och matchning på
-            fastighetsbeteckning mot SGU-fältet <code>fastighet</code>, samt tidsfönster
-            (plan/lov högst 4 månader före borrdatum när datum finns).
+            Nybyggda bostäder filtreras via externt register: Stockholms öppna
+            <strong>detaljplan</strong>-cache, demoläge eller Combify
+            <strong>bygglov</strong> – inte via fritext i Brunnsarkivet. Spatial buffer
+            cirka 50 m och matchning på fastighetsbeteckning mot SGU-fältet
+            <code>fastighet</code>, samt tidsfönster (detaljplan/bygglov högst 4 månader före
+            borrdatum när datum finns).
           </p>
         </div>
         <div class="stats" id="stats" aria-live="polite">
@@ -69,6 +71,8 @@
           <span id="stat-range">Period: 2025-10-01 – 2026-03-31</span>
         </div>
       </header>
+
+      <main id="map" role="application" aria-label="Karta över energibrunnar"></main>
 
       <aside
         id="sidebar"
@@ -86,7 +90,7 @@
           <span class="sidebar-toggle-label">Inställningar</span>
           <span class="sidebar-chevron" aria-hidden="true"></span>
         </button>
-        <div id="sidebar-panel" class="sidebar-panel" hidden>
+        <div id="sidebar-panel" class="sidebar-panel">
         <fieldset>
           <legend>Kartlager</legend>
           <label class="radio-row">
@@ -100,10 +104,10 @@
         </fieldset>
 
         <fieldset>
-          <legend>Nybyggda bostäder</legend>
+          <legend>Nybyggda bostäder (detaljplan / bygglov)</legend>
           <label class="check-row">
             <input type="checkbox" id="filter-nybygg-register" />
-            Visa endast med match i nybyggregister
+            Visa endast med register-match
           </label>
           <label class="select-row" for="register-mode">
             Registerkälla
@@ -141,7 +145,8 @@
             Laddar register …
           </p>
           <p class="hint small filter-note">
-            Combify sandbox/produktion använder
+            Stockholm (gratis): pågående <strong>detaljplaner</strong> med bostadsinnehåll – inte
+            bygglov. Combify (bygglov): sandbox/produktion använder
             <code>GET /v1/permits?labels=residential&amp;procedure=new_building</code>.
             Gratisläge: «Öppen cache – Stockholms län (REST)» eller stadens plan-cache (ingen nyckel).
             Hemlighet för serverproxy:
@@ -168,8 +173,6 @@
         </p>
         </div>
       </aside>
-
-      <main id="map" role="application" aria-label="Karta över energibrunnar"></main>
     </div>
 
     <script
@@ -178,6 +181,6 @@
       crossorigin=""
     ></script>
     <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
-    <script src="auth.js" type="module"></script>
+    <script src="auth.js?v=13" type="module"></script>
   </body>
 </html>

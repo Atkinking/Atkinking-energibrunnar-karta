@@ -29,6 +29,14 @@ const FILTER = encodeURIComponent(
   `anvandning_kod='ENE' AND borrdatum >= '${DATE_FROM}' AND borrdatum <= '${DATE_TO}'`
 );
 
+const MOBILE_MAX_WIDTH = 640;
+
+function isMobileLayout() {
+  return window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH}px)`).matches;
+}
+
+const initialMobileLayout = isMobileLayout();
+
 const osmLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19,
   attribution:
@@ -48,16 +56,29 @@ const map = L.map("map", {
   center: [62.5, 16.5],
   zoom: 5,
   layers: [osmLayer],
+  preferCanvas: true,
 });
+
+const CLUSTER_DISABLE_ZOOM = 18;
 
 const clusterGroup = L.markerClusterGroup({
   chunkedLoading: true,
-  maxClusterRadius: 50,
-  spiderfyOnMaxZoom: true,
+  chunkDelay: initialMobileLayout ? 80 : 50,
+  maxClusterRadius: initialMobileLayout ? 80 : 50,
+  spiderfyOnMaxZoom: !initialMobileLayout,
   showCoverageOnHover: false,
+  removeOutsideVisibleBounds: initialMobileLayout,
+  disableClusteringAtZoom: CLUSTER_DISABLE_ZOOM,
+  animateAddingMarkers: false,
+  zoomToBoundsOnClick: true,
 });
 
 map.addLayer(clusterGroup);
+
+const markerPane = map.getPane("markerPane");
+if (markerPane) {
+  markerPane.style.zIndex = "650";
+}
 
 L.control.scale({ imperial: false, metric: true }).addTo(map);
 
@@ -139,6 +160,23 @@ function setRegisterStatus(text, variant = "info") {
   registerStatus.dataset.variant = variant;
 }
 
+function registerTemporalKind(source) {
+  if (source === NYBYGG_REGISTER_MODES.oppnaCache) return "detaljplan";
+  if (source === "combify") return "bygglov";
+  return "plan/lov";
+}
+
+let mapInvalidateTimer = 0;
+const MAP_INVALIDATE_DEBOUNCE_MS = 150;
+
+/** Efter sidebar-layout: bara invalidateSize — inga refreshClusters vid pinch/zoom. */
+function scheduleMapInvalidateSize() {
+  window.clearTimeout(mapInvalidateTimer);
+  mapInvalidateTimer = window.setTimeout(() => {
+    map.invalidateSize({ animate: false, pan: false });
+  }, MAP_INVALIDATE_DEBOUNCE_MS);
+}
+
 function formatBorrdatum(raw) {
   if (!raw) return "–";
   const s = String(raw);
@@ -185,6 +223,14 @@ function escapeHtml(str) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function attachLazyPopup(marker, properties) {
+  marker.on("click", () => {
+    if (!marker.getPopup()) {
+      marker.bindPopup(popupHtml(properties));
+    }
+  });
 }
 
 async function fetchAllFeatures() {
@@ -264,9 +310,10 @@ async function rebuildRegisterJoin(features) {
     );
     setRegisterMatchedBrunnsIds(ids);
     const matchN = matchDetails.length;
+    const temporalKind = registerTemporalKind(loaded.source);
     setRegisterStatus(
-      `${loaded.label}. Registerjoin: ${matchN} brunnar (≤${SPATIAL_BUFFER_METERS} m eller fastighet, plan/lov högst ${TEMPORAL_BUFFER_MONTHS} mån före borrning).`,
-      "ok"
+      `${loaded.label}. Registerjoin: ${matchN} brunnar (≤${SPATIAL_BUFFER_METERS} m eller fastighet, ${temporalKind} högst ${TEMPORAL_BUFFER_MONTHS} mån före borrning).`,
+      matchN > 0 ? "ok" : "error"
     );
   } catch (err) {
     console.error(err);
@@ -287,7 +334,7 @@ function renderFeatures(features, { fitBounds = false } = {}) {
     if (!coords || f.geometry?.type !== "Point") continue;
     const [lon, lat] = coords;
     const marker = L.marker([lat, lon]);
-    marker.bindPopup(popupHtml(f.properties || {}));
+    attachLazyPopup(marker, f.properties || {});
     markers.push(marker);
   }
 
@@ -302,15 +349,33 @@ function renderFeatures(features, { fitBounds = false } = {}) {
   }
 }
 
+function describeEmptyRegisterFilter() {
+  const mode = registerModeSelect?.value ?? DEFAULT_REGISTER_MODE;
+  if (mode === NYBYGG_REGISTER_MODES.oppnaCache) {
+    return "Inga träffar mot Stockholms detaljplaner i perioden – 0 punkter på kartan.";
+  }
+  if (mode === NYBYGG_REGISTER_MODES.combify) {
+    return "Inga bygglovsträffar (Combify) – kontrollera nyckel eller demoläge.";
+  }
+  return "Inga registerträffar – prova demoläge eller annan registerkälla.";
+}
+
 function applyClientFilters({ fitBounds = false } = {}) {
   const opts = getFilterOptions();
   if (opts.onlyNybyggRegister && !hasRegisterMatches()) {
-    statCount.textContent =
-      "Inga registerträffar – aktivera demoläge eller ange Combify-nyckel";
+    const emptyMsg = describeEmptyRegisterFilter();
+    statCount.textContent = emptyMsg;
+    statusMsg.textContent = emptyMsg;
+    clusterGroup.clearLayers();
+    return;
   }
   const filtered = filterFeaturesForMap(allFeatures, opts);
   renderFeatures(filtered, { fitBounds });
   updateStatCount(filtered.length, allFeatures.length);
+  if (opts.onlyNybyggRegister && filtered.length === 0 && hasRegisterMatches()) {
+    statusMsg.textContent =
+      "Registerträffar finns men inga energibrunnar i perioden matchar filtret.";
+  }
 }
 
 async function loadData() {
@@ -337,7 +402,12 @@ async function loadData() {
   }
 }
 
-filterNybyggRegister?.addEventListener("change", () => {
+filterNybyggRegister?.addEventListener("change", (event) => {
+  if (event.target?.checked && !hasRegisterMatches()) {
+    const emptyMsg = describeEmptyRegisterFilter();
+    setRegisterStatus(emptyMsg, "error");
+    statusMsg.textContent = emptyMsg;
+  }
   applyClientFilters({ fitBounds: !hasFittedBounds });
 });
 
@@ -369,15 +439,10 @@ if (storedKey && combifyKeyInput) {
 
 btnReload.addEventListener("click", () => loadData());
 
-const MOBILE_MAX_WIDTH = 640;
 const sidebarEl = document.getElementById("sidebar");
 const sidebarToggle = document.getElementById("sidebar-toggle");
 const sidebarPanel = document.getElementById("sidebar-panel");
 const appShell = document.getElementById("app-shell");
-
-function isMobileLayout() {
-  return window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH}px)`).matches;
-}
 
 function setMobileSidebarCollapsed(collapsed) {
   if (!sidebarEl || !sidebarToggle || !sidebarPanel) return;
@@ -385,26 +450,47 @@ function setMobileSidebarCollapsed(collapsed) {
   if (!on) {
     sidebarEl.dataset.mobileCollapsed = "false";
     sidebarToggle.setAttribute("aria-expanded", "true");
-    sidebarPanel.hidden = false;
     appShell?.classList.remove("sidebar-expanded");
     return;
   }
   sidebarEl.dataset.mobileCollapsed = collapsed ? "true" : "false";
   sidebarToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
-  sidebarPanel.hidden = collapsed;
   appShell?.classList.toggle("sidebar-expanded", !collapsed);
+  scheduleMapInvalidateSize();
+}
+
+function toggleMobileSidebar() {
+  if (!isMobileLayout()) return;
+  const collapsed = sidebarEl?.dataset.mobileCollapsed !== "false";
+  setMobileSidebarCollapsed(!collapsed);
 }
 
 function initMobileSidebar() {
   setMobileSidebarCollapsed(true);
-  sidebarToggle?.addEventListener("click", () => {
-    if (!isMobileLayout()) return;
-    const collapsed = sidebarEl?.dataset.mobileCollapsed !== "false";
-    setMobileSidebarCollapsed(!collapsed);
+  if (!sidebarToggle) return;
+
+  let toggleLock = false;
+  const onToggle = (event) => {
+    event.preventDefault();
+    if (toggleLock) return;
+    toggleLock = true;
+    toggleMobileSidebar();
+    window.setTimeout(() => {
+      toggleLock = false;
+    }, 350);
+  };
+
+  sidebarToggle.addEventListener("click", onToggle);
+  sidebarToggle.addEventListener("pointerup", (event) => {
+    if (event.pointerType === "touch") onToggle(event);
   });
+
   window
     .matchMedia(`(max-width: ${MOBILE_MAX_WIDTH}px)`)
-    .addEventListener("change", () => setMobileSidebarCollapsed(true));
+    .addEventListener("change", () => {
+      setMobileSidebarCollapsed(true);
+      scheduleMapInvalidateSize();
+    });
 }
 
 initMobileSidebar();
